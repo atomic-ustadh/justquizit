@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuizSpark — Live Multiplayer Quiz</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Custom Tailwind Configuration & Base Styles -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#f5f3ff',
+                            100: '#ede9fe',
+                            500: '#8b5cf6',
+                            600: '#7c3aed',
+                            700: '#6d28d9',
+                        },
+                        ans: {
+                            red: '#e11d48',
+                            blue: '#2563eb',
+                            yellow: '#d97706',
+                            green: '#059669',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%);
+            min-height: 100vh;
+            color: #ffffff;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        .glass-card-light {
+            background: rgba(255, 255, 255, 0.96);
+            color: #1e1b4b;
+        }
+        .ans-btn {
+            transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.2s ease;
+        }
+        .ans-btn:active:not(:disabled) {
+            transform: scale(0.97);
+        }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            70% { transform: scale(1.05); opacity: 0.3; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+        .animate-pulse-slow {
+            animation: pulse-ring 2.5s infinite;
+        }
+    </style>
+</head>
+<body class="antialiased overflow-x-hidden flex flex-col min-h-screen">
+
+    <!-- Global Toast / Notification Box (Replaces alert()) -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Top Navigation Header -->
+    <header class="w-full px-4 sm:px-6 py-4 flex items-center justify-between border-b border-white/10">
+        <button onclick="goHome()" class="flex items-center gap-2.5 text-white hover:opacity-90 transition cursor-pointer">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-fuchsia-500 to-violet-600 flex items-center justify-center shadow-lg">
+                <i data-lucide="zap" class="w-5 h-5 text-white"></i>
+            </div>
+            <span class="text-xl font-extrabold tracking-tight">Quiz<span class="text-fuchsia-300">Spark</span></span>
+        </button>
+        <div id="header-badge" class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-indigo-100 border border-white/15">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="connection-status">Connected</span>
+        </div>
+    </header>
+
+    <!-- Main Dynamic View Container -->
+    <main id="app" class="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col items-center justify-center">
+        <!-- Loading State -->
+        <div class="flex flex-col items-center gap-4 text-center py-20">
+            <div class="w-12 h-12 border-4 border-fuchsia-400 border-t-transparent rounded-full animate-spin"></div>
+            <p class="text-indigo-200 font-medium">Loading QuizSpark...</p>
+        </div>
+    </main>
+
+    <!-- Custom Modal for Confirmations / Share Link -->
+    <div id="modal-overlay" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 hidden items-center justify-center p-4">
+        <div id="modal-content" class="glass-card-light rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl transform transition-all">
+            <!-- Dynamic modal content -->
+        </div>
+    </div>
+
+    <!-- Application Logic with Firebase Firestore Real-time Sync -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase Configuration (REQUIRED for Netlify / your own hosting) ---
+        // 1) Create a Firebase project: https://console.firebase.google.com
+        // 2) Enable Authentication > Sign-in method > Anonymous
+        // 3) Create a Firestore Database (test mode is fine to start)
+        // 4) Paste your web app config below (Project settings > Your apps > Web app)
+        //
+        // If you previously ran this inside a platform that injects __firebase_config,
+        // that injected config is still used as a fallback.
+        const FIREBASE_CONFIG = {
+            apiKey: "PASTE_YOUR_API_KEY",
+            authDomain: "PASTE_YOUR_PROJECT_ID.firebaseapp.com",
+            projectId: "PASTE_YOUR_PROJECT_ID",
+            storageBucket: "PASTE_YOUR_PROJECT_ID.firebasestorage.app",
+            messagingSenderId: "PASTE_YOUR_SENDER_ID",
+            appId: "PASTE_YOUR_APP_ID"
+        };
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : (FIREBASE_CONFIG.projectId || 'quizspark-default');
+        const firebaseConfig = (typeof __firebase_config !== 'undefined')
+            ? JSON.parse(__firebase_config)
+            : (FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith("PASTE_YOUR_") ? FIREBASE_CONFIG : null);
+
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let activeUnsubscribe = null;
+        let playersUnsubscribe = null;
+
+        // --- Default Starter Quiz ---
+        const DEFAULT_QUIZ = {
+            title: "Quick General Knowledge",
+            questions: [
+                {
+                    question: "Which planet is known as the Red Planet?",
+                    options: ["Venus", "Mars", "Jupiter", "Saturn"],
+                    correctIndex: 1,
+                    timeLimit: 15
+                },
+                {
+                    question: "What does HTTP stand for?",
+                    options: [
+                        "HyperText Transfer Protocol",
+                        "High Transfer Text Program",
+                        "HyperTerminal Text Process",
+                        "Host Transfer Technology Protocol"
+                    ],
+                    correctIndex: 0,
+                    timeLimit: 15
+                },
+                {
+                    question: "Which ocean is the largest on Earth?",
+                    options: ["Atlantic Ocean", "Indian Ocean", "Pacific Ocean", "Arctic Ocean"],
+                    correctIndex: 2,
+                    timeLimit: 15
+                },
+                {
+                    question: "Who painted the Mona Lisa?",
+                    options: ["Vincent van Gogh", "Pablo Picasso", "Michelangelo", "Leonardo da Vinci"],
+                    correctIndex: 3,
+                    timeLimit: 15
+                }
+            ]
+        };
+
+        // --- In-Memory Application State ---
+        let state = {
+            view: 'home', // home, create, host-lobby, host-question, host-results, host-final, player-join, player-lobby, player-question, player-feedback, player-final
+            role: null,   // 'host' | 'player'
+            pin: null,
+            playerName: '',
+            roomData: null,
+            players: [],
+            myAnswer: null, // { questionIndex, optionIndex, isCorrect, points }
+            draftQuiz: JSON.parse(JSON.stringify(DEFAULT_QUIZ)),
+            timerInterval: null,
+            timeRemaining: 15
+        };
+
+        // Color/Shape Palette matching Kahoot's iconic 4 options
+        const OPTION_STYLES = [
+            { bg: 'bg-rose-600 hover:bg-rose-500', border: 'border-rose-700', label: 'A', shape: 'triangle' },
+            { bg: 'bg-blue-600 hover:bg-blue-500', border: 'border-blue-700', label: 'B', shape: 'diamond' },
+            { bg: 'bg-amber-500 hover:bg-amber-400', border: 'border-amber-600', label: 'C', shape: 'circle' },
+            { bg: 'bg-emerald-600 hover:bg-emerald-500', border: 'border-emerald-700', label: 'D', shape: 'square' }
+        ];
+
+        // --- Utility Functions ---
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                info: 'bg-indigo-600 text-white border-indigo-400',
+                success: 'bg-emerald-600 text-white border-emerald-400',
+                error: 'bg-rose-600 text-white border-rose-400',
+                warning: 'bg-amber-500 text-white border-amber-300'
+            };
+            const el = document.createElement('div');
+            el.className = `pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl border text-sm font-semibold transition-all duration-300 transform translate-y-0 ${colors[type] || colors.info}`;
+            el.innerHTML = `<span>${escapeHtml(message)}</span>`;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                el.style.transform = 'translateY(-10px)';
+                setTimeout(() => el.remove(), 300);
+            }, 3500);
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function generatePin() {
+            return Math.floor(100000 + Math.random() * 900000).toString();
+        }
+
+        function getShareUrl(pin) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('pin', pin);
+            return url.toString();
+        }
+
+        function copyText(text, successMsg = "Copied to clipboard!") {
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            textArea.style.position = "fixed";
+            textArea.style.left = "-9999px";
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+            try {
+                document.execCommand('copy');
+                showToast(successMsg, 'success');
+            } catch (err) {
+                showToast("Could not copy automatically. Please copy the link manually.", 'warning');
+            }
+            document.body.removeChild(textArea);
+        }
+
+        function clearSubscriptions() {
+            if (activeUnsubscribe) { activeUnsubscribe(); activeUnsubscribe = null; }
+            if (playersUnsubscribe) { playersUnsubscribe(); playersUnsubscribe = null; }
+            if (state.timerInterval) { clearInterval(state.timerInterval); state.timerInterval = null; }
+        }
+
+        function getShapeSvg(shape, cls = "w-6 h-6") {
+            if (shape === 'triangle') return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3L2 21h20L12 3z"/></svg>`;
+            if (shape === 'diamond') return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 12l10 10 10-10L12 2z"/></svg>`;
+            if (shape === 'circle') return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="9"/></svg>`;
+            return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>`;
+        }
+
+        // --- Firebase Setup & Auth (Rule 3: Auth Before Queries) ---
+        async function initFirebase() {
+            try {
+                if (!firebaseConfig) {
+                    throw new Error("Missing Firebase config. Open the HTML file and paste your Firebase web app config into FIREBASE_CONFIG.");
+                }
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                currentUser = auth.currentUser;
+                document.getElementById('connection-status').textContent = 'Live Sync Ready';
+
+                // Check if user opened a shared link with ?pin=XXXXXX
+                const urlParams = new URLSearchParams(window.location.search);
+                const pinParam = urlParams.get('pin');
+                if (pinParam && /^\d{6}$/.test(pinParam)) {
+                    state.pin = pinParam;
+                    state.view = 'player-join';
+                } else {
+                    state.view = 'home';
+                }
+                render();
+            } catch (err) {
+                console.error("Initialization error:", err);
+                document.getElementById('connection-status').textContent = 'Setup needed';
+                const msg = (err && err.message && err.message.includes('Missing Firebase config'))
+                    ? "Firebase not configured yet. Add your Firebase config in the HTML file (FIREBASE_CONFIG)."
+                    : "Could not connect to Firebase. Check your config, Anonymous Auth, and Firestore rules.";
+                showToast(msg, 'error');
+                state.view = 'home';
+                render();
+            }
+        }
+
+        // --- Firestore Room Helpers (Rule 1: Strict Paths) ---
+        function roomDocRef(pin) {
+            return doc(db, 'artifacts', appId, 'public', 'data', `quiz_rooms_${pin}`, 'state');
+        }
+
+        function playersColRef(pin) {
+            return collection(db, 'artifacts', appId, 'public', 'data', `quiz_players_${pin}`);
+        }
+
+        function playerDocRef(pin, uid) {
+            return doc(db, 'artifacts', appId, 'public', 'data', `quiz_players_${pin}`, uid);
+        }
+
+        // --- Global Window Actions ---
+        window.goHome = function() {
+            clearSubscriptions();
+            state.role = null;
+            state.pin = null;
+            state.roomData = null;
+            state.players = [];
+            state.myAnswer = null;
+            state.view = 'home';
+            // Clean URL query param
+            const url = new URL(window.location.href);
+            url.searchParams.delete('pin');
+            window.history.replaceState({}, '', url);
+            render();
+        };
+
+        window.openCreateQuiz = function() {
+            state.view = 'create';
+            render();
+        };
+
+        window.openJoinQuiz = function() {
+            state.view = 'player-join';
+            render();
+        };
+
+        // --- Host: Create & Launch Room ---
+        window.launchDefaultQuiz = async function() {
+            state.draftQuiz = JSON.parse(JSON.stringify(DEFAULT_QUIZ));
+            await window.hostCreateRoom();
+        };
+
+        window.hostCreateRoom = async function() {
+            if (!currentUser || !db) {
+                showToast("Not connected to server yet.", "error");
+                return;
+            }
+            if (!state.draftQuiz.questions.length) {
+                showToast("Add at least one question before hosting.", "warning");
+                return;
+            }
+
+            const pin = generatePin();
+            state.pin = pin;
+            state.role = 'host';
+
+            const initialRoom = {
+                pin,
+                hostId: currentUser.uid,
+                title: state.draftQuiz.title.trim() || "Live Quiz",
+                questions: state.draftQuiz.questions,
+                status: 'lobby', // lobby | question | results | final
+                currentQuestionIndex: 0,
+                questionStartedAt: null,
+                createdAt: Date.now()
+            };
+
+            try {
+                await setDoc(roomDocRef(pin), initialRoom);
+                subscribeToRoom(pin);
+                state.view = 'host-lobby';
+                render();
+                showToast(`Game created! PIN: ${pin}`, 'success');
+            } catch (err) {
+                console.error("Failed to create room:", err);
+                showToast("Error creating quiz room. Please try again.", "error");
+            }
+        };
+
+        // --- Quiz Builder Actions ---
+        window.updateQuizTitle = function(val) {
+            state.draftQuiz.title = val;
+        };
+
+        window.updateQuestionField = function(qIdx, field, val) {
+            if (field === 'timeLimit' || field === 'correctIndex') {
+                state.draftQuiz.questions[qIdx][field] = Number(val);
+            } else {
+                state.draftQuiz.questions[qIdx][field] = val;
+            }
+        };
+
+        window.updateOptionText = function(qIdx, oIdx, val) {
+            state.draftQuiz.questions[qIdx].options[oIdx] = val;
+        };
+
+        window.addQuestion = function() {
+            state.draftQuiz.questions.push({
+                question: "",
+                options: ["", "", "", ""],
+                correctIndex: 0,
+                timeLimit: 15
+            });
+            render();
+        };
+
+        window.removeQuestion = function(qIdx) {
+            if (state.draftQuiz.questions.length <= 1) {
+                showToast("You need at least 1 question.", "warning");
+                return;
+            }
+            state.draftQuiz.questions.splice(qIdx, 1);
+            render();
+        };
+
+        // --- Share Link Modal ---
+        window.copyShareLink = function() {
+            copyText(getShareUrl(state.pin), "Participant join link copied!");
+        };
+
+        window.copyPin = function() {
+            copyText(state.pin, "Game PIN copied!");
+        };
+
+        // --- Subscribe to Live Room & Players ---
+        function subscribeToRoom(pin) {
+            clearSubscriptions();
+            if (!currentUser || !db) return;
+
+            activeUnsubscribe = onSnapshot(roomDocRef(pin), (snapshot) => {
+                if (!snapshot.exists()) {
+                    showToast("This game room no longer exists.", "error");
+                    window.goHome();
+                    return;
+                }
+                const prevStatus = state.roomData?.status;
+                const prevQIdx = state.roomData?.currentQuestionIndex;
+                state.roomData = snapshot.data();
+
+                // Reset player's local answer when moving to a new question
+                if (state.role === 'player' && (prevStatus !== state.roomData.status || prevQIdx !== state.roomData.currentQuestionIndex)) {
+                    if (state.roomData.status === 'question') {
+                        if (!state.myAnswer || state.myAnswer.questionIndex !== state.roomData.currentQuestionIndex) {
+                            state.myAnswer = null;
+                        }
+                        state.view = 'player-question';
+                    } else if (state.roomData.status === 'lobby') {
+                        state.view = 'player-lobby';
+                    } else if (state.roomData.status === 'results') {
+                        state.view = 'player-feedback';
+                    } else if (state.roomData.status === 'final') {
+                        state.view = 'player-final';
+                    }
+                }
+
+                // Sync Host view
+                if (state.role === 'host') {
+                    if (state.roomData.status === 'lobby') state.view = 'host-lobby';
+                    if (state.roomData.status === 'question') state.view = 'host-question';
+                    if (state.roomData.status === 'results') state.view = 'host-results';
+                    if (state.roomData.status === 'final') state.view = 'host-final';
+                }
+
+                // Manage Question Timer
+                if (state.roomData.status === 'question' && state.roomData.questionStartedAt) {
+                    startTimerLoop();
+                } else if (state.timerInterval) {
+                    clearInterval(state.timerInterval);
+                    state.timerInterval = null;
+                }
+
+                render();
+            }, (err) => {
+                console.error("Room listener error:", err);
+                showToast("Lost connection to game room.", "error");
+            });
+
+            // Rule 2: Simple collection query, sort/filter in memory
+            playersUnsubscribe = onSnapshot(playersColRef(pin), (snapshot) => {
+                const list = [];
+                snapshot.forEach(d => {
+                    list.push({ id: d.id, ...d.data() });
+                });
+                // Sort descending by score
+                list.sort((a, b) => (b.score || 0) - (a.score || 0));
+                state.players = list;
+                renderDynamicCounters();
+            }, (err) => {
+                console.error("Players listener error:", err);
+            });
+        }
+
+        function startTimerLoop() {
+            if (state.timerInterval) clearInterval(state.timerInterval);
+            const update = () => {
+                if (!state.roomData || state.roomData.status !== 'question') return;
+                const q = state.roomData.questions[state.roomData.currentQuestionIndex];
+                const limit = q?.timeLimit || 15;
+                const elapsed = Math.floor((Date.now() - state.roomData.questionStartedAt) / 1000);
+                state.timeRemaining = Math.max(0, limit - elapsed);
+
+                const timerEl = document.getElementById('live-timer');
+                const barEl = document.getElementById('timer-bar');
+                if (timerEl) timerEl.textContent = state.timeRemaining;
+                if (barEl) barEl.style.width = `${(state.timeRemaining / limit) * 100}%`;
+
+                // Auto-end question on Host when time hits 0
+                if (state.timeRemaining === 0 && state.role === 'host') {
+                    clearInterval(state.timerInterval);
+                    state.timerInterval = null;
+                    window.hostShowResults();
+                }
+            };
+            update();
+            state.timerInterval = setInterval(update, 250);
+        }
+
+        // Efficiently update player counts / lobby list without full textarea wipe
+        function renderDynamicCounters() {
+            if (state.view === 'host-lobby' || state.view === 'player-lobby' || state.view === 'host-question') {
+                render();
+            }
+        }
+
+        // --- Host Flow Controls ---
+        window.hostStartQuestion = async function(qIndex = 0) {
+            if (!currentUser || !db || !state.pin) return;
+            try {
+                await updateDoc(roomDocRef(state.pin), {
+                    status: 'question',
+                    currentQuestionIndex: qIndex,
+                    questionStartedAt: Date.now()
+                });
+            } catch (err) {
+                console.error(err);
+                showToast("Failed to start question.", "error");
+            }
+        };
+
+        window.hostShowResults = async function() {
+            if (!currentUser || !db || !state.pin) return;
+            try {
+                await updateDoc(roomDocRef(state.pin), {
+                    status: 'results'
+                });
+            } catch (err) {
+                console.error(err);
+                showToast("Failed to show results.", "error");
+            }
+        };
+
+        window.hostNextStep = async function() {
+            const nextIdx = state.roomData.currentQuestionIndex + 1;
+            if (nextIdx < state.roomData.questions.length) {
+                await window.hostStartQuestion(nextIdx);
+            } else {
+                await updateDoc(roomDocRef(state.pin), { status: 'final' });
+            }
+        };
+
+        // --- Participant Join & Answer ---
+        window.joinGameSubmit = async function(e) {
+            e.preventDefault();
+            if (!currentUser || !db) {
+                showToast("Not connected to server yet.", "error");
+                return;
+            }
+            const pinInput = document.getElementById('join-pin-input');
+            const nameInput = document.getElementById('join-name-input');
+            const pin = (pinInput?.value || state.pin || '').trim();
+            const name = (nameInput?.value || '').trim();
+
+            if (!/^\d{6}$/.test(pin)) {
+                showToast("Please enter a valid 6-digit Game PIN.", "warning");
+                return;
+            }
+            if (!name) {
+                showToast("Please enter your nickname.", "warning");
+                return;
+            }
+
+            try {
+                const snap = await getDoc(roomDocRef(pin));
+                if (!snap.exists()) {
+                    showToast("No live game found with that PIN.", "error");
+                    return;
+                }
+
+                state.pin = pin;
+                state.playerName = name;
+                state.role = 'player';
+
+                await setDoc(playerDocRef(pin, currentUser.uid), {
+                    name,
+                    score: 0,
+                    lastAnswer: null,
+                    lastQuestionIndex: -1,
+                    joinedAt: Date.now()
+                });
+
+                subscribeToRoom(pin);
+                showToast(`Joined as ${name}!`, 'success');
+            } catch (err) {
+                console.error("Join error:", err);
+                showToast("Could not join the game. Please try again.", "error");
+            }
+        };
+
+        window.submitAnswer = async function(optionIndex) {
+            if (!currentUser || !db || !state.roomData || state.myAnswer) return;
+            const qIdx = state.roomData.currentQuestionIndex;
+            const q = state.roomData.questions[qIdx];
+            const isCorrect = optionIndex === q.correctIndex;
+
+            // Speed-based scoring (500 to 1000 points for correct answers)
+            const limit = q.timeLimit || 15;
+            const elapsedSec = Math.max(0, (Date.now() - state.roomData.questionStartedAt) / 1000);
+            const speedRatio = Math.max(0, 1 - (elapsedSec / limit));
+            const points = isCorrect ? Math.round(500 + (500 * speedRatio)) : 0;
+
+            state.myAnswer = { questionIndex: qIdx, optionIndex, isCorrect, points };
+            render();
+
+            try {
+                const me = state.players.find(p => p.id === currentUser.uid);
+                const newScore = (me?.score || 0) + points;
+                await updateDoc(playerDocRef(state.pin, currentUser.uid), {
+                    score: newScore,
+                    lastAnswer: optionIndex,
+                    lastQuestionIndex: qIdx,
+                    lastPoints: points,
+                    lastCorrect: isCorrect
+                });
+            } catch (err) {
+                console.error("Answer submit error:", err);
+                showToast("Could not record your answer.", "error");
+            }
+        };
+
+        // --- Rendering Views ---
+        function render() {
+            const app = document.getElementById('app');
+            if (!app) return;
+
+            switch (state.view) {
+                case 'home': app.innerHTML = renderHome(); break;
+                case 'create': app.innerHTML = renderCreateQuiz(); break;
+                case 'host-lobby': app.innerHTML = renderHostLobby(); break;
+                case 'host-question': app.innerHTML = renderHostQuestion(); break;
+                case 'host-results': app.innerHTML = renderHostResults(); break;
+                case 'host-final': app.innerHTML = renderLeaderboardView(true); break;
+                case 'player-join': app.innerHTML = renderPlayerJoin(); break;
+                case 'player-lobby': app.innerHTML = renderPlayerLobby(); break;
+                case 'player-question': app.innerHTML = renderPlayerQuestion(); break;
+                case 'player-feedback': app.innerHTML = renderPlayerFeedback(); break;
+                case 'player-final': app.innerHTML = renderLeaderboardView(false); break;
+                default: app.innerHTML = renderHome();
+            }
+
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+        }
+
+        function renderHome() {
+            return `
+                <div class="w-full max-w-3xl text-center flex flex-col items-center">
+                    <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/20 text-fuchsia-200 text-xs sm:text-sm font-semibold mb-6">
+                        <i data-lucide="sparkles" class="w-4 h-4"></i>
+                        Instant Live Quizzes — No Sign-Up Required
+                    </div>
+                    <h1 class="text-4xl sm:text-6xl font-black tracking-tight leading-tight mb-5">
+                        Host interactive quizzes in <span class="text-transparent bg-clip-text bg-gradient-to-r from-fuchsia-300 to-amber-200">seconds.</span>
+                    </h1>
+                    <p class="text-indigo-100/90 text-base sm:text-lg max-w-xl mb-10">
+                        Share a single link or 6-digit PIN with your audience and watch everyone compete live on their phones.
+                    </p>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-xl mb-8">
+                        <button onclick="openCreateQuiz()" class="group relative overflow-hidden rounded-3xl bg-gradient-to-br from-fuchsia-500 to-violet-600 p-6 text-left shadow-2xl border border-white/20 hover:scale-[1.02] transition cursor-pointer">
+                            <div class="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center mb-4">
+                                <i data-lucide="plus-circle" class="w-6 h-6 text-white"></i>
+                            </div>
+                            <h2 class="text-xl font-extrabold mb-1">Host a Quiz</h2>
+                            <p class="text-sm text-fuchsia-100">Create your own questions & share your join link.</p>
+                        </button>
+
+                        <button onclick="openJoinQuiz()" class="group relative overflow-hidden rounded-3xl glass-card p-6 text-left shadow-2xl hover:bg-white/15 hover:scale-[1.02] transition cursor-pointer">
+                            <div class="w-12 h-12 rounded-2xl bg-emerald-500/30 text-emerald-300 flex items-center justify-center mb-4">
+                                <i data-lucide="users" class="w-6 h-6"></i>
+                            </div>
+                            <h2 class="text-xl font-extrabold mb-1">Join with PIN</h2>
+                            <p class="text-sm text-indigo-200">Enter a 6-digit game code to play along live.</p>
+                        </button>
+                    </div>
+
+                    <button onclick="launchDefaultQuiz()" class="inline-flex items-center gap-2 text-sm font-semibold text-indigo-200 hover:text-white transition underline underline-offset-4 cursor-pointer">
+                        <i data-lucide="play" class="w-4 h-4"></i>
+                        Try instantly with the 4-question Demo Quiz
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderCreateQuiz() {
+            const qCards = state.draftQuiz.questions.map((q, qIdx) => `
+                <div class="glass-card-light rounded-3xl p-5 sm:p-6 shadow-xl mb-5">
+                    <div class="flex items-center justify-between gap-4 mb-4">
+                        <span class="px-3 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-extrabold uppercase tracking-wider">Question ${qIdx + 1}</span>
+                        <div class="flex items-center gap-3">
+                            <select onchange="updateQuestionField(${qIdx}, 'timeLimit', this.value)" class="text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500">
+                                <option value="10" ${q.timeLimit === 10 ? 'selected' : ''}>10 sec</option>
+                                <option value="15" ${q.timeLimit === 15 ? 'selected' : ''}>15 sec</option>
+                                <option value="20" ${q.timeLimit === 20 ? 'selected' : ''}>20 sec</option>
+                                <option value="30" ${q.timeLimit === 30 ? 'selected' : ''}>30 sec</option>
+                            </select>
+                            <button onclick="removeQuestion(${qIdx})" class="p-2 rounded-xl text-rose-500 hover:bg-rose-50 transition cursor-pointer" title="Delete question">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <input type="text" value="${escapeHtml(q.question)}" oninput="updateQuestionField(${qIdx}, 'question', this.value)"
+                        placeholder="Type your question here..."
+                        class="w-full text-base sm:text-lg font-bold bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 mb-4 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        ${q.options.map((opt, oIdx) => {
+                            const st = OPTION_STYLES[oIdx];
+                            const isCorrect = q.correctIndex === oIdx;
+                            return `
+                                <div class="flex items-center gap-2 p-2 rounded-2xl border-2 transition ${isCorrect ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 bg-white'}">
+                                    <button type="button" onclick="updateQuestionField(${qIdx}, 'correctIndex', ${oIdx}); this.closest('.grid').querySelectorAll('button[title]').forEach(b => b.classList.remove('ring-2', 'ring-emerald-600')); render();"
+                                        title="Mark as correct answer"
+                                        class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-white font-bold shadow cursor-pointer ${isCorrect ? 'bg-emerald-500 ring-2 ring-emerald-300' : st.bg}">
+                                        ${isCorrect ? '<i data-lucide="check" class="w-5 h-5"></i>' : getShapeSvg(st.shape, 'w-4 h-4')}
+                                    </button>
+                                    <input type="text" value="${escapeHtml(opt)}" oninput="updateOptionText(${qIdx}, ${oIdx}, this.value)"
+                                        placeholder="Option ${st.label}"
+                                        class="w-full bg-transparent text-sm font-semibold text-slate-800 focus:outline-none pr-2" />
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                    <p class="text-xs text-slate-500 mt-3 flex items-center gap-1">
+                        <i data-lucide="info" class="w-3.5 h-3.5"></i> Tap the colored icon next to an option to mark it as the correct answer.
+                    </p>
+                </div>
+            `).join('');
+
+            return `
+                <div class="w-full max-w-3xl">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                        <div>
+                            <button onclick="goHome()" class="text-sm text-indigo-200 hover:text-white flex items-center gap-1 mb-1 cursor-pointer">
+                                <i data-lucide="arrow-left" class="w-4 h-4"></i> Back
+                            </button>
+                            <h1 class="text-2xl sm:text-3xl font-black">Create Your Quiz</h1>
+                        </div>
+                        <button onclick="hostCreateRoom()" class="px-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-extrabold shadow-xl flex items-center justify-center gap-2 transition cursor-pointer">
+                            <i data-lucide="radio" class="w-5 h-5"></i>
+                            Host Live Game
+                        </button>
+                    </div>
+
+                    <div class="glass-card rounded-3xl p-5 mb-6">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-indigo-200 mb-2">Quiz Title</label>
+                        <input type="text" value="${escapeHtml(state.draftQuiz.title)}" oninput="updateQuizTitle(this.value)"
+                            placeholder="e.g., Friday Team Trivia"
+                            class="w-full bg-white/10 border border-white/20 rounded-2xl px-4 py-3 text-lg font-bold text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-fuchsia-400" />
+                    </div>
+
+                    ${qCards}
+
+                    <div class="flex flex-col sm:flex-row gap-3">
+                        <button onclick="addQuestion()" class="flex-1 py-4 rounded-2xl glass-card hover:bg-white/15 font-bold flex items-center justify-center gap-2 transition cursor-pointer">
+                            <i data-lucide="plus" class="w-5 h-5"></i> Add Another Question
+                        </button>
+                        <button onclick="hostCreateRoom()" class="flex-1 py-4 rounded-2xl bg-gradient-to-r from-fuchsia-500 to-violet-600 hover:from-fuchsia-400 hover:to-violet-500 font-extrabold shadow-xl flex items-center justify-center gap-2 transition cursor-pointer">
+                            <i data-lucide="rocket" class="w-5 h-5"></i> Launch & Get Share Link
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderHostLobby() {
+            const shareUrl = getShareUrl(state.pin);
+            const playerChips = state.players.length > 0
+                ? state.players.map(p => `
+                    <div class="px-4 py-2.5 rounded-2xl bg-white text-indigo-950 font-extrabold text-sm sm:text-base shadow-lg flex items-center gap-2 animate-bounce" style="animation-iteration-count: 1; animation-duration: 0.4s;">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                        ${escapeHtml(p.name)}
+                    </div>
+                `).join('')
+                : `<p class="text-indigo-200 text-sm italic">Waiting for participants to join...</p>`;
+
+            return `
+                <div class="w-full max-w-4xl flex flex-col items-center">
+                    <div class="glass-card rounded-3xl p-6 sm:p-8 w-full text-center mb-6">
+                        <p class="text-xs sm:text-sm font-bold uppercase tracking-widest text-fuchsia-300 mb-2">Join at this link or enter Game PIN</p>
+                        
+                        <div class="flex flex-col sm:flex-row items-center justify-center gap-4 my-4">
+                            <button onclick="copyPin()" title="Click to copy PIN" class="text-5xl sm:text-7xl font-black tracking-[0.15em] text-white hover:text-amber-200 transition cursor-pointer">
+                                ${state.pin}
+                            </button>
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 max-w-xl mx-auto mt-4">
+                            <div class="flex-1 bg-black/25 border border-white/15 rounded-2xl px-4 py-3 text-xs sm:text-sm text-indigo-100 truncate font-mono text-left">
+                                ${escapeHtml(shareUrl)}
+                            </div>
+                            <button onclick="copyShareLink()" class="px-5 py-3 rounded-2xl bg-white text-indigo-900 hover:bg-indigo-50 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition shrink-0 cursor-pointer">
+                                <i data-lucide="link" class="w-4 h-4"></i>
+                                Copy Join Link
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="w-full flex flex-col sm:flex-row items-center justify-between gap-4 mb-5 px-2">
+                        <div class="flex items-center gap-3">
+                            <div class="px-4 py-2 rounded-2xl bg-white/15 border border-white/20 font-extrabold text-lg flex items-center gap-2">
+                                <i data-lucide="users" class="w-5 h-5 text-emerald-300"></i>
+                                <span>${state.players.length}</span>
+                                <span class="text-sm font-semibold text-indigo-200">joined</span>
+                            </div>
+                            <span class="text-sm font-semibold text-indigo-200 hidden sm:inline">• ${escapeHtml(state.roomData?.title || '')}</span>
+                        </div>
+
+                        <button onclick="hostStartQuestion(0)" class="w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-lg shadow-2xl flex items-center justify-center gap-2 transition cursor-pointer">
+                            <i data-lucide="play" class="w-5 h-5"></i>
+                            Start Quiz
+                        </button>
+                    </div>
+
+                    <div class="w-full glass-card rounded-3xl p-6 min-h-[160px] flex flex-wrap items-center justify-center gap-3">
+                        ${playerChips}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderHostQuestion() {
+            const qIdx = state.roomData.currentQuestionIndex;
+            const totalQ = state.roomData.questions.length;
+            const q = state.roomData.questions[qIdx];
+            const answeredCount = state.players.filter(p => p.lastQuestionIndex === qIdx).length;
+            const pct = Math.max(0, Math.min(100, (state.timeRemaining / (q.timeLimit || 15)) * 100));
+
+            return `
+                <div class="w-full max-w-4xl">
+                    <div class="flex items-center justify-between mb-4">
+                        <span class="px-4 py-1.5 rounded-full bg-white/15 font-bold text-sm">Question ${qIdx + 1} of ${totalQ}</span>
+                        <div class="flex items-center gap-3">
+                            <div class="px-4 py-1.5 rounded-full bg-white/15 font-bold text-sm flex items-center gap-2">
+                                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-300"></i>
+                                ${answeredCount} / ${state.players.length} answered
+                            </div>
+                            <button onclick="hostShowResults()" class="px-4 py-1.5 rounded-full bg-white text-indigo-900 font-extrabold text-sm hover:bg-indigo-50 transition cursor-pointer">
+                                Skip Timer
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Timer Progress Bar -->
+                    <div class="w-full h-3 rounded-full bg-white/15 overflow-hidden mb-6">
+                        <div id="timer-bar" class="h-full bg-gradient-to-r from-amber-300 via-fuchsia-400 to-emerald-400 transition-all duration-200" style="width: ${pct}%;"></div>
+                    </div>
+
+                    <div class="glass-card-light rounded-3xl p-6 sm:p-10 text-center shadow-2xl mb-6 relative">
+                        <div id="live-timer" class="w-16 h-16 rounded-2xl bg-indigo-950 text-white font-black text-2xl flex items-center justify-center shadow-xl mx-auto mb-4">
+                            ${state.timeRemaining}
+                        </div>
+                        <h2 class="text-2xl sm:text-4xl font-black text-slate-900 leading-snug">
+                            ${escapeHtml(q.question)}
+                        </h2>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        ${q.options.map((opt, idx) => {
+                            const st = OPTION_STYLES[idx];
+                            return `
+                                <div class="rounded-3xl p-5 sm:p-6 ${st.bg} border-b-4 ${st.border} shadow-xl flex items-center gap-4 text-white">
+                                    <div class="w-12 h-12 rounded-2xl bg-black/20 flex items-center justify-center shrink-0">
+                                        ${getShapeSvg(st.shape, 'w-6 h-6')}
+                                    </div>
+                                    <span class="text-lg sm:text-xl font-extrabold leading-tight">${escapeHtml(opt)}</span>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderHostResults() {
+            const qIdx = state.roomData.currentQuestionIndex;
+            const totalQ = state.roomData.questions.length;
+            const q = state.roomData.questions[qIdx];
+            const counts = [0, 0, 0, 0];
+            state.players.forEach(p => {
+                if (p.lastQuestionIndex === qIdx && p.lastAnswer !== null && p.lastAnswer >= 0 && p.lastAnswer < 4) {
+                    counts[p.lastAnswer]++;
+                }
+            });
+            const maxCount = Math.max(1, ...counts);
+            const isLast = qIdx + 1 >= totalQ;
+
+            return `
+                <div class="w-full max-w-4xl">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                        <div>
+                            <span class="text-xs font-bold uppercase tracking-widest text-fuchsia-300">Question ${qIdx + 1} Results</span>
+                            <h2 class="text-2xl sm:text-3xl font-black mt-1">${escapeHtml(q.question)}</h2>
+                        </div>
+                        <button onclick="hostNextStep()" class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-fuchsia-500 to-violet-600 hover:from-fuchsia-400 hover:to-violet-500 font-extrabold text-white shadow-xl flex items-center justify-center gap-2 shrink-0 cursor-pointer">
+                            ${isLast ? 'Show Final Podium' : 'Next Question'}
+                            <i data-lucide="arrow-right" class="w-5 h-5"></i>
+                        </button>
+                    </div>
+
+                    <!-- Option Distribution -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
+                        ${q.options.map((opt, idx) => {
+                            const st = OPTION_STYLES[idx];
+                            const isCorrect = idx === q.correctIndex;
+                            const barPct = Math.round((counts[idx] / maxCount) * 100);
+                            return `
+                                <div class="rounded-3xl p-4 sm:p-5 border-2 transition ${isCorrect ? 'bg-emerald-500/25 border-emerald-400 shadow-lg' : 'glass-card border-white/10 opacity-75'}">
+                                    <div class="flex items-center justify-between gap-3 mb-2">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <span class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${st.bg}">
+                                                ${isCorrect ? '<i data-lucide="check" class="w-4 h-4"></i>' : getShapeSvg(st.shape, 'w-4 h-4')}
+                                            </span>
+                                            <span class="font-bold text-sm sm:text-base truncate">${escapeHtml(opt)}</span>
+                                        </div>
+                                        <span class="font-black text-lg shrink-0">${counts[idx]}</span>
+                                    </div>
+                                    <div class="w-full h-2.5 rounded-full bg-black/25 overflow-hidden">
+                                        <div class="h-full ${isCorrect ? 'bg-emerald-400' : 'bg-white/60'}" style="width: ${barPct}%;"></div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+
+                    <!-- Top 5 Leaderboard Preview -->
+                    <div class="glass-card rounded-3xl p-6">
+                        <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-200 mb-4 flex items-center gap-2">
+                            <i data-lucide="trophy" class="w-4 h-4 text-amber-300"></i> Top Standings
+                        </h3>
+                        <div class="flex flex-col gap-2.5">
+                            ${state.players.slice(0, 5).map((p, idx) => `
+                                <div class="flex items-center justify-between px-4 py-3 rounded-2xl ${idx === 0 ? 'bg-amber-400/20 border border-amber-300/40' : 'bg-white/10'}">
+                                    <div class="flex items-center gap-3">
+                                        <span class="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center font-black text-sm">${idx + 1}</span>
+                                        <span class="font-bold">${escapeHtml(p.name)}</span>
+                                    </div>
+                                    <span class="font-black text-amber-200">${p.score || 0} pts</span>
+                                </div>
+                            `).join('') || '<p class="text-indigo-200 text-sm">No players yet.</p>'}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPlayerJoin() {
+            return `
+                <div class="w-full max-w-md glass-card-light rounded-3xl p-6 sm:p-8 shadow-2xl">
+                    <div class="text-center mb-6">
+                        <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-fuchsia-500 to-violet-600 text-white flex items-center justify-center mx-auto mb-3 shadow-lg">
+                            <i data-lucide="gamepad-2" class="w-7 h-7"></i>
+                        </div>
+                        <h1 class="text-2xl font-black text-slate-900">Join Live Quiz</h1>
+                        <p class="text-sm text-slate-500 mt-1">Enter the 6-digit PIN and pick your nickname.</p>
+                    </div>
+
+                    <form onsubmit="joinGameSubmit(event)" class="flex flex-col gap-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Game PIN</label>
+                            <input id="join-pin-input" type="text" inputmode="numeric" maxlength="6" value="${escapeHtml(state.pin || '')}" placeholder="123456" required
+                                class="w-full text-center tracking-[0.25em] text-2xl font-black bg-slate-100 border border-slate-200 rounded-2xl px-4 py-3.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Nickname</label>
+                            <input id="join-name-input" type="text" maxlength="20" placeholder="e.g., Alex" required
+                                class="w-full text-lg font-bold bg-slate-100 border border-slate-200 rounded-2xl px-4 py-3.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                        </div>
+                        <button type="submit" class="w-full mt-2 py-4 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-violet-600 hover:from-fuchsia-500 hover:to-violet-500 text-white font-extrabold text-lg shadow-xl transition cursor-pointer">
+                            Enter Game
+                        </button>
+                    </form>
+                </div>
+            `;
+        }
+
+        function renderPlayerLobby() {
+            return `
+                <div class="w-full max-w-md text-center glass-card rounded-3xl p-8 shadow-2xl">
+                    <div class="w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center mx-auto mb-5 animate-pulse-slow">
+                        <i data-lucide="check" class="w-10 h-10 text-emerald-300"></i>
+                    </div>
+                    <h1 class="text-3xl font-black mb-2">You're in!</h1>
+                    <p class="text-indigo-200 mb-6">Welcome, <strong class="text-white">${escapeHtml(state.playerName)}</strong>. Look at the host screen and wait for the quiz to start.</p>
+                    <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 text-sm font-semibold text-indigo-100">
+                        <i data-lucide="users" class="w-4 h-4 text-emerald-300"></i>
+                        ${state.players.length} participant${state.players.length === 1 ? '' : 's'} ready
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPlayerQuestion() {
+            const qIdx = state.roomData.currentQuestionIndex;
+            const q = state.roomData.questions[qIdx];
+
+            if (state.myAnswer && state.myAnswer.questionIndex === qIdx) {
+                return `
+                    <div class="w-full max-w-md text-center glass-card rounded-3xl p-10 shadow-2xl">
+                        <div class="w-16 h-16 border-4 border-fuchsia-400 border-t-transparent rounded-full animate-spin mx-auto mb-6"></div>
+                        <h2 class="text-2xl font-black mb-2">Answer Locked In!</h2>
+                        <p class="text-indigo-200 text-sm">Waiting for the timer to finish to reveal the results...</p>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="w-full max-w-2xl flex flex-col gap-4">
+                    <div class="flex items-center justify-between px-1">
+                        <span class="px-3.5 py-1.5 rounded-full bg-white/15 font-bold text-xs sm:text-sm">Q${qIdx + 1} / ${state.roomData.questions.length}</span>
+                        <div id="live-timer" class="px-4 py-1.5 rounded-full bg-amber-400 text-indigo-950 font-black text-sm">
+                            ${state.timeRemaining}
+                        </div>
+                    </div>
+
+                    <div class="glass-card-light rounded-3xl p-5 sm:p-6 text-center shadow-xl">
+                        <h2 class="text-lg sm:text-2xl font-extrabold text-slate-900">${escapeHtml(q.question)}</h2>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mt-1">
+                        ${q.options.map((opt, idx) => {
+                            const st = OPTION_STYLES[idx];
+                            return `
+                                <button onclick="submitAnswer(${idx})" class="ans-btn rounded-3xl p-6 sm:p-7 ${st.bg} border-b-4 ${st.border} shadow-xl flex items-center gap-4 text-left text-white cursor-pointer">
+                                    <div class="w-12 h-12 rounded-2xl bg-black/20 flex items-center justify-center shrink-0">
+                                        ${getShapeSvg(st.shape, 'w-6 h-6')}
+                                    </div>
+                                    <span class="text-lg font-extrabold leading-tight">${escapeHtml(opt)}</span>
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPlayerFeedback() {
+            const qIdx = state.roomData.currentQuestionIndex;
+            const me = state.players.find(p => p.id === currentUser?.uid);
+            const answered = state.myAnswer && state.myAnswer.questionIndex === qIdx;
+            const isCorrect = answered && state.myAnswer.isCorrect;
+            const pts = answered ? state.myAnswer.points : 0;
+
+            return `
+                <div class="w-full max-w-md text-center rounded-3xl p-8 shadow-2xl border ${isCorrect ? 'bg-emerald-600/90 border-emerald-300' : 'bg-rose-600/90 border-rose-300'}">
+                    <div class="w-20 h-20 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-4">
+                        <i data-lucide="${isCorrect ? 'check-circle-2' : 'x-circle'}" class="w-12 h-12 text-white"></i>
+                    </div>
+                    <h2 class="text-3xl font-black mb-1">${isCorrect ? 'Correct!' : (answered ? 'Not quite!' : "Time's up!")}</h2>
+                    <p class="text-lg font-bold text-white/90 mb-6">${isCorrect ? `+${pts} points` : '+0 points'}</p>
+                    <div class="bg-black/20 rounded-2xl p-4">
+                        <p class="text-xs uppercase tracking-wider text-white/75 font-bold">Total Score</p>
+                        <p class="text-2xl font-black mt-0.5">${me?.score || 0} pts</p>
+                    </div>
+                    <p class="text-xs text-white/80 mt-5">Waiting for host to start the next question...</p>
+                </div>
+            `;
+        }
+
+        function renderLeaderboardView(isHost) {
+            const top = state.players.slice(0, 10);
+            return `
+                <div class="w-full max-w-2xl text-center">
+                    <div class="w-16 h-16 rounded-2xl bg-amber-400 text-indigo-950 flex items-center justify-center mx-auto mb-4 shadow-xl">
+                        <i data-lucide="trophy" class="w-9 h-9"></i>
+                    </div>
+                    <h1 class="text-3xl sm:text-5xl font-black mb-2">Final Leaderboard</h1>
+                    <p class="text-indigo-200 mb-8">${escapeHtml(state.roomData?.title || 'Live Quiz')}</p>
+
+                    <div class="glass-card rounded-3xl p-5 sm:p-6 flex flex-col gap-3 mb-8">
+                        ${top.map((p, idx) => {
+                            const badge = idx === 0 ? 'bg-amber-400 text-indigo-950' : idx === 1 ? 'bg-slate-200 text-slate-900' : idx === 2 ? 'bg-amber-700 text-white' : 'bg-white/15 text-white';
+                            const isMe = currentUser && p.id === currentUser.uid;
+                            return `
+                                <div class="flex items-center justify-between px-4 py-3.5 rounded-2xl ${isMe ? 'bg-fuchsia-500/35 border border-fuchsia-300' : 'bg-white/10'}">
+                                    <div class="flex items-center gap-3.5">
+                                        <span class="w-9 h-9 rounded-xl font-black flex items-center justify-center ${badge}">${idx + 1}</span>
+                                        <span class="font-extrabold text-base sm:text-lg">${escapeHtml(p.name)} ${isMe ? '<span class="text-xs text-fuchsia-200">(You)</span>' : ''}</span>
+                                    </div>
+                                    <span class="font-black text-amber-200 text-lg">${p.score || 0} pts</span>
+                                </div>
+                            `;
+                        }).join('') || '<p class="text-indigo-200">No participants recorded.</p>'}
+                    </div>
+
+                    <button onclick="goHome()" class="px-8 py-4 rounded-2xl bg-white text-indigo-950 hover:bg-indigo-50 font-extrabold text-lg shadow-xl transition cursor-pointer">
+                        ${isHost ? 'Host Another Quiz' : 'Back to Home'}
+                    </button>
+                </div>
+            `;
+        }
+
+        // Start App
+        window.onload = () => {
+            initFirebase();
+        };
+    </script>
+</body>
+</html>
