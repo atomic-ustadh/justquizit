@@ -406,6 +406,11 @@
             state.draftQuiz.questions[qIdx].options[oIdx] = val;
         };
 
+        window.setCorrectAnswer = function(qIdx, oIdx) {
+            state.draftQuiz.questions[qIdx].correctIndex = oIdx;
+            render();
+        };
+
         window.addQuestion = function() {
             state.draftQuiz.questions.push({
                 question: "",
@@ -742,7 +747,7 @@
                             const isCorrect = q.correctIndex === oIdx;
                             return `
                                 <div class="flex items-center gap-2 p-2 rounded-2xl border-2 transition ${isCorrect ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 bg-white'}">
-                                    <button type="button" onclick="updateQuestionField(${qIdx}, 'correctIndex', ${oIdx}); this.closest('.grid').querySelectorAll('button[title]').forEach(b => b.classList.remove('ring-2', 'ring-emerald-600')); render();"
+                                    <button type="button" onclick="setCorrectAnswer(${qIdx}, ${oIdx})"
                                         title="Mark as correct answer"
                                         class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-white font-bold shadow cursor-pointer ${isCorrect ? 'bg-emerald-500 ring-2 ring-emerald-300' : st.bg}">
                                         ${isCorrect ? '<i data-lucide="check" class="w-5 h-5"></i>' : getShapeSvg(st.shape, 'w-4 h-4')}
