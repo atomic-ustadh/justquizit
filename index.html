@@ -290,7 +290,28 @@
                 const pinParam = urlParams.get('pin');
                 if (pinParam && /^\d{6}$/.test(pinParam)) {
                     state.pin = pinParam;
-                    state.view = 'player-join';
+                    let resumedAsHost = false;
+                    try {
+                        const roomSnap = await getDoc(roomDocRef(pinParam));
+                        if (roomSnap.exists() && roomSnap.data().hostId === currentUser.uid) {
+                            state.role = 'host';
+                            state.roomData = roomSnap.data();
+                            const statusToView = {
+                                lobby: 'host-lobby',
+                                question: 'host-question',
+                                results: 'host-results',
+                                final: 'host-final'
+                            };
+                            state.view = statusToView[state.roomData.status] || 'host-lobby';
+                            subscribeToRoom(pinParam);
+                            resumedAsHost = true;
+                        }
+                    } catch (err) {
+                        console.error("Host resume check failed:", err);
+                    }
+                    if (!resumedAsHost) {
+                        state.view = 'player-join';
+                    }
                 } else {
                     state.view = 'home';
                 }
@@ -379,6 +400,9 @@
 
             try {
                 await setDoc(roomDocRef(pin), initialRoom);
+                const hostUrl = new URL(window.location.href);
+                hostUrl.searchParams.set('pin', pin);
+                window.history.replaceState({}, '', hostUrl);
                 subscribeToRoom(pin);
                 state.view = 'host-lobby';
                 render();
