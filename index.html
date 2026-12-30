@@ -267,6 +267,18 @@
             return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>`;
         }
 
+        function getRestoredPlayerAnswer(player, room) {
+            if (player && room && player.lastQuestionIndex >= 0 && player.lastQuestionIndex === room.currentQuestionIndex) {
+                return {
+                    questionIndex: player.lastQuestionIndex,
+                    optionIndex: player.lastAnswer,
+                    isCorrect: !!player.lastCorrect,
+                    points: player.lastPoints || 0
+                };
+            }
+            return null;
+        }
+
         // --- Firebase Setup & Auth (Rule 3: Auth Before Queries) ---
         async function initFirebase() {
             try {
@@ -290,26 +302,47 @@
                 const pinParam = urlParams.get('pin');
                 if (pinParam && /^\d{6}$/.test(pinParam)) {
                     state.pin = pinParam;
-                    let resumedAsHost = false;
+                    let resumed = false;
                     try {
                         const roomSnap = await getDoc(roomDocRef(pinParam));
-                        if (roomSnap.exists() && roomSnap.data().hostId === currentUser.uid) {
-                            state.role = 'host';
-                            state.roomData = roomSnap.data();
-                            const statusToView = {
-                                lobby: 'host-lobby',
-                                question: 'host-question',
-                                results: 'host-results',
-                                final: 'host-final'
-                            };
-                            state.view = statusToView[state.roomData.status] || 'host-lobby';
-                            subscribeToRoom(pinParam);
-                            resumedAsHost = true;
+                        if (roomSnap.exists()) {
+                            const room = roomSnap.data();
+                            if (room.hostId === currentUser.uid) {
+                                state.role = 'host';
+                                state.roomData = room;
+                                const hostStatusToView = {
+                                    lobby: 'host-lobby',
+                                    question: 'host-question',
+                                    results: 'host-results',
+                                    final: 'host-final'
+                                };
+                                state.view = hostStatusToView[room.status] || 'host-lobby';
+                                subscribeToRoom(pinParam);
+                                resumed = true;
+                            } else {
+                                const playerSnap = await getDoc(playerDocRef(pinParam, currentUser.uid));
+                                if (playerSnap.exists()) {
+                                    const player = playerSnap.data();
+                                    state.role = 'player';
+                                    state.playerName = player.name || 'Player';
+                                    state.roomData = room;
+                                    state.myAnswer = getRestoredPlayerAnswer(player, room);
+                                    const playerStatusToView = {
+                                        lobby: 'player-lobby',
+                                        question: 'player-question',
+                                        results: 'player-feedback',
+                                        final: 'player-final'
+                                    };
+                                    state.view = playerStatusToView[room.status] || 'player-lobby';
+                                    subscribeToRoom(pinParam);
+                                    resumed = true;
+                                }
+                            }
                         }
                     } catch (err) {
-                        console.error("Host resume check failed:", err);
+                        console.error("Resume check failed:", err);
                     }
-                    if (!resumedAsHost) {
+                    if (!resumed) {
                         state.view = 'player-join';
                     }
                 } else {
@@ -558,7 +591,8 @@
 
         // Efficiently update player counts / lobby list without full textarea wipe
         function renderDynamicCounters() {
-            if (state.view === 'host-lobby' || state.view === 'player-lobby' || state.view === 'host-question') {
+            const liveViews = ['host-lobby', 'host-question', 'host-results', 'host-final', 'player-lobby', 'player-feedback', 'player-final'];
+            if (liveViews.includes(state.view)) {
                 render();
             }
         }
@@ -631,13 +665,18 @@
                 state.playerName = name;
                 state.role = 'player';
 
-                await setDoc(playerDocRef(pin, currentUser.uid), {
-                    name,
+                const room = snap.data();
+                const existingSnap = await getDoc(playerDocRef(pin, currentUser.uid));
+                const existing = existingSnap.exists() ? existingSnap.data() : null;
+                state.myAnswer = getRestoredPlayerAnswer(existing, room);
+                const base = existing || {
                     score: 0,
                     lastAnswer: null,
                     lastQuestionIndex: -1,
                     joinedAt: Date.now()
-                });
+                };
+
+                await setDoc(playerDocRef(pin, currentUser.uid), { ...base, name });
 
                 subscribeToRoom(pin);
                 showToast(`Joined as ${name}!`, 'success');
