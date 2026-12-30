@@ -122,19 +122,19 @@
         // If you previously ran this inside a platform that injects __firebase_config,
         // that injected config is still used as a fallback.
         const FIREBASE_CONFIG = {
-            apiKey: "AIzaSyBL7pFVkpsPAfyMIHIClmUY1HjfL2bry_k",
-            authDomain: "quiz-spark-1b490.firebaseapp.com",
-            projectId: "quiz-spark-1b490",
-            storageBucket: "quiz-spark-1b490.firebasestorage.app",
-            messagingSenderId: "755767574981",
-            appId: "1:755767574981:web:0ed884bf0c12d8e48d0bac",
-            measurementId: "G-0HQ9HQSJZ9"
+            apiKey: "__FIREBASE_API_KEY__",
+            authDomain: "__FIREBASE_AUTH_DOMAIN__",
+            projectId: "__FIREBASE_PROJECT_ID__",
+            storageBucket: "__FIREBASE_STORAGE_BUCKET__",
+            messagingSenderId: "__FIREBASE_MESSAGING_SENDER_ID__",
+            appId: "__FIREBASE_APP_ID__",
+            measurementId: "__FIREBASE_MEASUREMENT_ID__"
         };
 
         const appId = typeof __app_id !== 'undefined' ? __app_id : (FIREBASE_CONFIG.projectId || 'quizspark-default');
         const firebaseConfig = (typeof __firebase_config !== 'undefined')
             ? JSON.parse(__firebase_config)
-            : (FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith("PASTE_YOUR_") ? FIREBASE_CONFIG : null);
+            : (FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith("PASTE_YOUR_") && !FIREBASE_CONFIG.apiKey.startsWith("__") ? FIREBASE_CONFIG : null);
 
         let db = null;
         let auth = null;
