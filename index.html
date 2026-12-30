@@ -222,9 +222,12 @@
 
         function escapeHtml(str) {
             if (!str) return '';
-            const div = document.createElement('div');
-            div.textContent = str;
-            return div.innerHTML;
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
         function generatePin() {
@@ -485,6 +488,112 @@
             }
             state.draftQuiz.questions.splice(qIdx, 1);
             render();
+        };
+
+        // --- Quiz JSON Import / Export ---
+        function slugify(str) {
+            return String(str || 'quiz').toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 60) || 'quiz';
+        }
+
+        function serializeQuiz(quiz) {
+            return {
+                title: typeof quiz?.title === 'string' && quiz.title.trim() ? quiz.title.trim() : 'Live Quiz',
+                questions: (quiz?.questions || []).map(q => ({
+                    question: q.question || '',
+                    options: q.options.slice(0, 4),
+                    correctIndex: q.correctIndex,
+                    timeLimit: q.timeLimit
+                }))
+            };
+        }
+
+        function downloadQuizJson(quiz) {
+            const payload = serializeQuiz(quiz);
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${slugify(payload.title)}.json`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast(`Saved "${payload.title}" as JSON.`, 'success');
+        }
+
+        function normalizeImportedQuiz(raw) {
+            const data = Array.isArray(raw) ? { questions: raw } : raw;
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
+                throw new Error('JSON must be an object with a "questions" array.');
+            }
+            if (!Array.isArray(data.questions) || data.questions.length === 0) {
+                throw new Error('No questions found in the JSON file.');
+            }
+            const title = typeof data.title === 'string' ? data.title.trim() : '';
+            const questions = data.questions.map((q, i) => {
+                const label = `Question ${i + 1}`;
+                if (!q || typeof q !== 'object' || Array.isArray(q)) {
+                    throw new Error(`${label} is not an object.`);
+                }
+                if (!Array.isArray(q.options) || q.options.length !== 4) {
+                    throw new Error(`${label} must have exactly 4 options.`);
+                }
+                const options = q.options.map(opt => {
+                    if (typeof opt !== 'string' && typeof opt !== 'number') {
+                        throw new Error(`${label} has an invalid option.`);
+                    }
+                    return String(opt);
+                });
+                if (!Number.isInteger(q.correctIndex) || q.correctIndex < 0 || q.correctIndex > 3) {
+                    throw new Error(`${label} needs a valid correctIndex (0-3).`);
+                }
+                const timeLimit = q.timeLimit === undefined ? 15 : q.timeLimit;
+                if (!Number.isInteger(timeLimit) || timeLimit < 5 || timeLimit > 300) {
+                    throw new Error(`${label} has an invalid timeLimit (5-300 seconds).`);
+                }
+                return {
+                    question: typeof q.question === 'string' ? q.question : '',
+                    options,
+                    correctIndex: q.correctIndex,
+                    timeLimit
+                };
+            });
+            return { title: title || 'Imported Quiz', questions };
+        }
+
+        window.exportQuizJson = function() {
+            downloadQuizJson(state.draftQuiz);
+        };
+
+        window.exportRoomQuiz = function() {
+            if (state.roomData) downloadQuizJson(state.roomData);
+        };
+
+        window.importQuizJson = async function(event) {
+            const input = event.target;
+            const file = input.files && input.files[0];
+            if (!file) return;
+            try {
+                if (file.size > 1024 * 1024) {
+                    throw new Error('File is too large (max 1 MB).');
+                }
+                let parsed;
+                try {
+                    parsed = JSON.parse(await file.text());
+                } catch (err) {
+                    throw new Error('File is not valid JSON.');
+                }
+                state.draftQuiz = normalizeImportedQuiz(parsed);
+                showToast(`Imported "${state.draftQuiz.title}" (${state.draftQuiz.questions.length} questions).`, 'success');
+                render();
+            } catch (err) {
+                showToast(`Import failed: ${err.message}`, 'error');
+            } finally {
+                input.value = '';
+            }
         };
 
         // --- Share Link Modal ---
@@ -789,6 +898,7 @@
                         <span class="px-3 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-extrabold uppercase tracking-wider">Question ${qIdx + 1}</span>
                         <div class="flex items-center gap-3">
                             <select onchange="updateQuestionField(${qIdx}, 'timeLimit', this.value)" class="text-xs font-semibold bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-500">
+                                ${![10, 15, 20, 30].includes(q.timeLimit) ? `<option value="${q.timeLimit}" selected>${q.timeLimit} sec</option>` : ''}
                                 <option value="10" ${q.timeLimit === 10 ? 'selected' : ''}>10 sec</option>
                                 <option value="15" ${q.timeLimit === 15 ? 'selected' : ''}>15 sec</option>
                                 <option value="20" ${q.timeLimit === 20 ? 'selected' : ''}>20 sec</option>
@@ -850,6 +960,17 @@
                             class="w-full bg-white/10 border border-white/20 rounded-2xl px-4 py-3 text-lg font-bold text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-fuchsia-400" />
                     </div>
 
+                    <div class="flex flex-wrap items-center gap-3 mb-6">
+                        <button onclick="document.getElementById('quiz-json-input').click()" class="px-4 py-2.5 rounded-2xl glass-card hover:bg-white/15 text-sm font-bold flex items-center gap-2 transition cursor-pointer">
+                            <i data-lucide="file-up" class="w-4 h-4"></i> Import JSON
+                        </button>
+                        <button onclick="exportQuizJson()" class="px-4 py-2.5 rounded-2xl glass-card hover:bg-white/15 text-sm font-bold flex items-center gap-2 transition cursor-pointer">
+                            <i data-lucide="file-down" class="w-4 h-4"></i> Save as JSON
+                        </button>
+                        <input type="file" id="quiz-json-input" accept=".json,application/json" class="hidden" onchange="importQuizJson(event)" />
+                        <span class="text-xs text-indigo-200/80 sm:ml-auto">Import or save quizzes to reuse them later.</span>
+                    </div>
+
                     ${qCards}
 
                     <div class="flex flex-col sm:flex-row gap-3">
@@ -907,10 +1028,16 @@
                             <span class="text-sm font-semibold text-indigo-200 hidden sm:inline">• ${escapeHtml(state.roomData?.title || '')}</span>
                         </div>
 
-                        <button onclick="hostStartQuestion(0)" class="w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-lg shadow-2xl flex items-center justify-center gap-2 transition cursor-pointer">
-                            <i data-lucide="play" class="w-5 h-5"></i>
-                            Start Quiz
-                        </button>
+                        <div class="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+                            <button onclick="exportRoomQuiz()" class="w-full sm:w-auto px-5 py-4 rounded-2xl glass-card hover:bg-white/15 font-bold flex items-center justify-center gap-2 transition cursor-pointer">
+                                <i data-lucide="file-down" class="w-5 h-5"></i>
+                                Save Quiz JSON
+                            </button>
+                            <button onclick="hostStartQuestion(0)" class="w-full sm:w-auto px-8 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-lg shadow-2xl flex items-center justify-center gap-2 transition cursor-pointer">
+                                <i data-lucide="play" class="w-5 h-5"></i>
+                                Start Quiz
+                            </button>
+                        </div>
                     </div>
 
                     <div class="w-full glass-card rounded-3xl p-6 min-h-[160px] flex flex-wrap items-center justify-center gap-3">
